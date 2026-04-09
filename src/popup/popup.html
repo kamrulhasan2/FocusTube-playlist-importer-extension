@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FocusTube Importer</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="app" id="app">
+      <header class="header">
+        <div class="logo">
+          <img src="../../public/images/FocusTube-logo.png" alt="FocusTube" />
+        </div>
+        <div class="heading">
+          <h1>FocusTube</h1>
+          <p>One-click playlist import</p>
+        </div>
+      </header>
+
+      <section class="card" id="playlistCard">
+        <div class="thumb">
+          <img id="playlistThumb" src="" alt="Playlist thumbnail" />
+          <div class="thumb-fallback" id="thumbFallback">YT</div>
+        </div>
+        <div class="info">
+          <p class="label">Detected Playlist</p>
+          <h2 id="playlistTitle">Open a YouTube playlist</h2>
+          <p class="meta" id="playlistChannel">Waiting for playlist metadata...</p>
+        </div>
+      </section>
+
+      <section class="status" id="statusRow">
+        <div class="spinner" id="spinner"></div>
+        <p id="statusMessage">Ready to import.</p>
+      </section>
+
+      <section class="actions">
+        <button class="btn primary" id="importButton">Add to FocusTube</button>
+        <button class="btn ghost" id="openButton">Open in FocusTube</button>
+      </section>
+
+      <section class="auth" id="loginPrompt">
+        <p>Login required to import playlists.</p>
+        <button class="btn secondary" id="loginButton">Login to FocusTube</button>
+      </section>
+    </div>
+
+    <script type="module" src="popup.ts"></script>
+  </body>
+</html>

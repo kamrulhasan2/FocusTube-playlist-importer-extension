@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "FocusTube Playlist Importer",
+  "version": "1.0.0",
+  "description": "One-click YouTube playlist import into FocusTube.",
+  "action": {
+    "default_title": "FocusTube Importer",
+    "default_popup": "dist/popup/popup.html"
+  },
+  "background": {
+    "service_worker": "dist/background/background.js",
+    "type": "module"
+  },
+  "permissions": ["activeTab", "storage", "cookies", "scripting"],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://youtube.com/*",
+    "https://m.youtube.com/*",
+    "http://localhost:4000/*",
+    "https://localhost:4002/*",
+    "https://focustube-backend-lq4t.onrender.com/api/v1/*",
+    "https://focus-tube-frontend.vercel.app/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/playlist*",
+        "https://youtube.com/playlist*",
+        "https://m.youtube.com/playlist*"
+      ],
+      "js": ["dist/content/content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "16": "public/icons/icon16.png",
+    "48": "public/icons/icon48.png",
+    "128": "public/icons/icon128.png"
+  }
+}
