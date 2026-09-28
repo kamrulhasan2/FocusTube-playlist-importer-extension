@@ -1,4 +1,6 @@
-const PLAYLIST_ID_PATTERN = /^[a-zA-Z0-9_-]{6,}$/;
+console.log("FOCUSTUBE: Content script loaded and executing.");
+
+const PLAYLIST_ID_PATTERN = /(?:PL|LL)[a-zA-Z0-9_-]{32}/;
 
 const sanitizeText = (value: unknown) => {
   if (!value) return "";
@@ -28,8 +30,12 @@ const getPlaylistTitle = () => {
     const el = document.querySelector(selector);
     if (el && el.textContent) {
       const text = sanitizeText(el.textContent);
-      if (text) return text;
+      if (text) {
+        console.log("Found playlist title with selector:", selector, "Text:", text);
+        return text;
+      }
     }
+    console.log("No playlist title found with selector:", selector);
   }
 
   return "YouTube Playlist";
@@ -37,17 +43,28 @@ const getPlaylistTitle = () => {
 
 const getChannelTitle = () => {
   const selectors = [
-    "ytd-playlist-sidebar-primary-info-renderer #channel-name a",
-    "ytd-playlist-header-renderer #channel-name a",
-    "ytd-playlist-sidebar-primary-info-renderer #owner-text a",
+    // Primary selectors for playlist sidebar/header
+    "ytd-playlist-sidebar-primary-info-renderer #channel-name a", // Current playlist view
+    "ytd-playlist-header-renderer #channel-name a", // Older/different playlist view
+    "ytd-playlist-sidebar-primary-info-renderer #owner-text a", // Alternative for channel name in sidebar
+
+    // More generic selectors that might capture the channel link
+    "#byline-container a", // Common selector for channel link
+    "ytd-video-owner-renderer #channel-name a", // In case it's on a video page within a playlist
+    "yt-formatted-string.ytd-channel-name a", // Another common format for channel names
+    "yt-formatted-string.ytd-badge-supported-renderer a", // Sometimes channel name is inside a badge
   ];
 
   for (const selector of selectors) {
     const el = document.querySelector(selector);
     if (el && el.textContent) {
       const text = sanitizeText(el.textContent);
-      if (text) return text;
+      if (text) {
+        console.log("Found channel title with selector:", selector, "Text:", text);
+        return text;
+      }
     }
+    console.log("No channel title found with selector:", selector);
   }
 
   return "";
@@ -55,17 +72,31 @@ const getChannelTitle = () => {
 
 const getThumbnail = () => {
   const selectors = [
+    // High-res thumbnail from playlist header
+    "ytd-playlist-header-renderer #playlist-thumbnails img",
+    "ytd-playlist-header-renderer #thumbnail img",
+
+    // Thumbnails from playlist sidebar (might be smaller)
+    "ytd-playlist-sidebar-primary-info-renderer #thumbnail img",
+    "ytd-playlist-sidebar-primary-info-renderer #img",
+
+    // Generic image tags within known playlist containers
     "ytd-playlist-thumbnail img",
-    "ytd-playlist-sidebar-primary-info-renderer img",
-    "ytd-playlist-header-renderer img",
+    "#playlist-thumbnails img",
+    "ytd-thumbnail img", // More general thumbnail selector
   ];
 
   for (const selector of selectors) {
     const el = document.querySelector(selector);
+    // Check for src attribute or common data-src/data-thumb for lazy loading
     if (el && el.getAttribute) {
-      const src = el.getAttribute("src") || el.getAttribute("data-thumb");
-      if (src) return src;
+      const src = el.getAttribute("src") || el.getAttribute("data-src") || el.getAttribute("data-thumb");
+      if (src && src.startsWith("http")) { // Ensure it's a valid URL
+        console.log("Found thumbnail with selector:", selector, "Src:", src);
+        return src;
+      }
     }
+    console.log("No thumbnail found with selector:", selector);
   }
 
   return "";

@@ -6,13 +6,9 @@ const root = process.cwd();
 const srcDir = path.join(root, "src");
 const distDir = path.join(root, "dist");
 
-const entryPoints = [
-  path.join(srcDir, "background", "background.ts"),
-  path.join(srcDir, "content", "content.ts"),
-  path.join(srcDir, "popup", "popup.ts"),
-  path.join(srcDir, "utils", "api.ts"),
-  path.join(srcDir, "utils", "auth.ts"),
-];
+const backgroundEntryPoint = path.join(srcDir, "background", "background.ts");
+const popupEntryPoint = path.join(srcDir, "popup", "popup.ts");
+const contentEntryPoint = path.join(srcDir, "content", "content.ts");
 
 const staticFiles = [
   { from: path.join(srcDir, "popup", "popup.html"), to: path.join(distDir, "popup", "popup.html") },
@@ -37,10 +33,10 @@ const runBuild = async (watch = false) => {
   await ensureDir(distDir);
   await copyStatic();
 
-  const options = {
-    entryPoints,
+  const moduleOptions = {
+    entryPoints: [backgroundEntryPoint, popupEntryPoint],
     outdir: distDir,
-    bundle: false,
+    bundle: true,
     format: "esm",
     target: ["es2020"],
     platform: "browser",
@@ -49,12 +45,27 @@ const runBuild = async (watch = false) => {
     outbase: srcDir,
   };
 
+  const contentOptions = {
+    entryPoints: [contentEntryPoint],
+    outdir: distDir,
+    bundle: true,
+    format: "iife",
+    target: ["es2020"],
+    platform: "browser",
+    sourcemap: true,
+    logLevel: "info",
+    outbase: srcDir,
+  };
+
   if (watch) {
-    const ctx = await context(options);
+    const ctx = await context({ ...moduleOptions });
     await ctx.watch();
+    const ctxContent = await context({ ...contentOptions });
+    await ctxContent.watch();
     console.log("Watching for changes...");
   } else {
-    await build(options);
+    await build(moduleOptions);
+    await build(contentOptions);
   }
 };
 
