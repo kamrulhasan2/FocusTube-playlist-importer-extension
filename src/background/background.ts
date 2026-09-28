@@ -1,5 +1,11 @@
 import { apiRequest } from "../utils/api";
-import { getApiBaseUrl, getAuthToken, getWebOrigin } from "../utils/auth";
+import {
+  clearStoredAuth,
+  getApiBaseUrl,
+  getAuthToken,
+  getWebOrigin,
+  isLikelyJwt,
+} from "../utils/auth";
 
 const SESSION_PLAYLIST_KEY = "focustube_last_playlist";
 
@@ -26,22 +32,33 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.action.setBadgeBackgroundColor({ color: "#6366f1" });
 });
 
+const isFocusTubeCookieName = (name: string): boolean => {
+  return (
+    name === "focustube_token" ||
+    name === "focustube-auth-token" ||
+    name === "focustube_token_cookie_name123" ||
+    name === "__Secure-focustube_token" ||
+    name.toLowerCase().includes("focustube")
+  );
+};
+
 // Watch for cookie changes on FocusTube domains
-chrome.cookies.onChanged.addListener((changeInfo) => {
+chrome.cookies.onChanged.addListener(async (changeInfo) => {
   const { cookie, removed } = changeInfo;
+  if (!isFocusTubeCookieName(cookie.name)) return;
+
   if (removed) {
-    if (cookie.name === "focustube_token" || cookie.name === "focustube-auth-token") {
-      chrome.storage.local.remove(["focustube_token"]);
-    }
+    await clearStoredAuth();
     return;
   }
+
   if (
     cookie.domain.includes("localhost") ||
     cookie.domain.includes("127.0.0.1") ||
     cookie.domain.includes("vercel.app")
   ) {
-    if (cookie.name === "focustube_token" || cookie.name === "focustube-auth-token") {
-      chrome.storage.local.set({ focustube_token: cookie.value });
+    if (isLikelyJwt(cookie.value)) {
+      await chrome.storage.local.set({ focustube_token: cookie.value.trim() });
     }
   }
 });
@@ -98,6 +115,7 @@ const getStoredPlaylist = async () => {
 const handleImport = async (playlistUrl: string | undefined | null) => {
   const auth = await getAuthToken();
   if (!auth.token) {
+    await clearStoredAuth();
     return { ok: false, errorCode: "NOT_AUTHENTICATED" };
   }
 
@@ -111,6 +129,9 @@ const handleImport = async (playlistUrl: string | undefined | null) => {
   });
 
   if (!importResponse.ok) {
+    if (importResponse.status === 401) {
+      await clearStoredAuth();
+    }
     return {
       ok: false,
       errorCode: importResponse.status === 401 ? "NOT_AUTHENTICATED" : "IMPORT_FAILED",
@@ -144,6 +165,10 @@ const handleImport = async (playlistUrl: string | undefined | null) => {
       return { ok: true, alreadyEnrolled: true, playlistId };
     }
 
+    if (enrollResponse.status === 401) {
+      await clearStoredAuth();
+    }
+
     return {
       ok: false,
       errorCode: enrollResponse.status === 401 ? "NOT_AUTHENTICATED" : "ENROLL_FAILED",
@@ -158,54 +183,55 @@ const handleImport = async (playlistUrl: string | undefined | null) => {
 chrome.runtime.onMessage.addListener(
   (
     message: { type?: string; payload?: any },
-    sender: chrome.runtime.MessageSender,
+    _sender: chrome.runtime.MessageSender,
     sendResponse: (response?: unknown) => void
   ) => {
-  if (!message || !message.type) return false;
+    if (!message || !message.type) return false;
 
-  if (message.type === "FOCUSTUBE_PLAYLIST_DETECTED") {
-    storeDetectedPlaylist(message.payload);
-    setBadge("1");
-    sendResponseSafe(sendResponse, { ok: true });
+    if (message.type === "FOCUSTUBE_PLAYLIST_DETECTED") {
+      storeDetectedPlaylist(message.payload);
+      setBadge("1");
+      sendResponseSafe(sendResponse, { ok: true });
+      return false;
+    }
+
+    if (message.type === "FOCUSTUBE_CLEAR_BADGE") {
+      setBadge("");
+      sendResponseSafe(sendResponse, { ok: true });
+      return false;
+    }
+
+    if (message.type === "FOCUSTUBE_GET_AUTH_STATUS") {
+      (async () => {
+        const auth = await getAuthToken();
+        const apiBaseUrl = await getApiBaseUrl();
+        const webOrigin = auth.activeOrigin || (await getWebOrigin());
+        sendResponseSafe(sendResponse, {
+          ok: true,
+          loggedIn: Boolean(auth.token),
+          apiBaseUrl,
+          webOrigin,
+        });
+      })();
+      return true;
+    }
+
+    if (message.type === "FOCUSTUBE_GET_LAST_PLAYLIST") {
+      (async () => {
+        const playlist = await getStoredPlaylist();
+        sendResponseSafe(sendResponse, { ok: true, playlist });
+      })();
+      return true;
+    }
+
+    if (message.type === "FOCUSTUBE_IMPORT_PLAYLIST") {
+      (async () => {
+        const result = await handleImport(message.payload && message.payload.url);
+        sendResponseSafe(sendResponse, result);
+      })();
+      return true;
+    }
+
     return false;
   }
-
-  if (message.type === "FOCUSTUBE_CLEAR_BADGE") {
-    setBadge("");
-    sendResponseSafe(sendResponse, { ok: true });
-    return false;
-  }
-
-  if (message.type === "FOCUSTUBE_GET_AUTH_STATUS") {
-    (async () => {
-      const auth = await getAuthToken();
-      const apiBaseUrl = await getApiBaseUrl();
-      const webOrigin = auth.activeOrigin || (await getWebOrigin());
-      sendResponseSafe(sendResponse, {
-        ok: true,
-        loggedIn: Boolean(auth.token),
-        apiBaseUrl,
-        webOrigin,
-      });
-    })();
-    return true;
-  }
-
-  if (message.type === "FOCUSTUBE_GET_LAST_PLAYLIST") {
-    (async () => {
-      const playlist = await getStoredPlaylist();
-      sendResponseSafe(sendResponse, { ok: true, playlist });
-    })();
-    return true;
-  }
-
-  if (message.type === "FOCUSTUBE_IMPORT_PLAYLIST") {
-    (async () => {
-      const result = await handleImport(message.payload && message.payload.url);
-      sendResponseSafe(sendResponse, result);
-    })();
-    return true;
-  }
-
-  return false;
-});
+);
