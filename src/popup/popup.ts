@@ -38,6 +38,7 @@ const ui = {
   openButton: mustGet<HTMLButtonElement>("openButton"),
   loginPrompt: mustGet<HTMLDivElement>("loginPrompt"),
   loginButton: mustGet<HTMLButtonElement>("loginButton"),
+  checkLoginButton: mustGet<HTMLButtonElement>("checkLoginButton"),
 };
 
 const state: {
@@ -49,6 +50,8 @@ const state: {
   loggedIn: false,
   webOrigin: "",
 };
+
+let authPollInterval: number | null = null;
 
 const runtimeMessage = <T>(payload: unknown) =>
   new Promise<T | null>((resolve) => {
@@ -168,6 +171,52 @@ const getAuthStatus = async () => {
   }
 };
 
+const checkAuthSilently = async () => {
+  const prevLoggedIn = state.loggedIn;
+  await getAuthStatus();
+  if (state.loggedIn !== prevLoggedIn) {
+    updateAuthUI();
+    if (state.loggedIn) {
+      setSuccess("Login detected! Ready to import.");
+      setTimeout(() => {
+        if (state.playlist) setStatus("Ready to import.", null);
+      }, 1500);
+      if (authPollInterval) {
+        clearInterval(authPollInterval);
+        authPollInterval = null;
+      }
+    }
+  }
+};
+
+const startAuthPolling = () => {
+  if (authPollInterval) return;
+  authPollInterval = window.setInterval(async () => {
+    if (state.loggedIn) {
+      if (authPollInterval) {
+        clearInterval(authPollInterval);
+        authPollInterval = null;
+      }
+      return;
+    }
+    await checkAuthSilently();
+  }, 1500);
+};
+
+const handleCheckLogin = async () => {
+  setLoading("Checking login status...");
+  await getAuthStatus();
+  updateAuthUI();
+  if (state.loggedIn) {
+    setSuccess("Login detected! Ready to import.");
+    setTimeout(() => {
+      if (state.playlist) setStatus("Ready to import.", null);
+    }, 1500);
+  } else {
+    setError("Not logged in. Please login first.");
+  }
+};
+
 const handleImport = async () => {
   if (!state.playlist || !state.playlist.url) return;
 
@@ -193,6 +242,7 @@ const handleImport = async () => {
     setError("Login to FocusTube first.");
     state.loggedIn = false;
     updateAuthUI();
+    startAuthPolling();
     return;
   }
 
@@ -227,6 +277,7 @@ const handleOpen = () => {
 const handleLogin = () => {
   const origin = state.webOrigin || "http://localhost:3000";
   chrome.tabs.create({ url: `${origin}/login` });
+  startAuthPolling();
 };
 
 const init = async () => {
@@ -241,10 +292,22 @@ const init = async () => {
   } else {
     setStatus("Ready to import.", null);
   }
+
+  if (!state.loggedIn) {
+    startAuthPolling();
+  }
 };
 
 ui.importButton.addEventListener("click", handleImport);
 ui.openButton.addEventListener("click", handleOpen);
 ui.loginButton.addEventListener("click", handleLogin);
+ui.checkLoginButton.addEventListener("click", handleCheckLogin);
+
+window.addEventListener("focus", checkAuthSilently);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    checkAuthSilently();
+  }
+});
 
 init();

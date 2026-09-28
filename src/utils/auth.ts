@@ -49,48 +49,124 @@ export const getWebOrigin = async (): Promise<string> => {
   return DEFAULT_WEB_ORIGIN;
 };
 
-const isLikelyJwt = (token: unknown): token is string => {
+export const isLikelyJwt = (token: unknown): token is string => {
   if (!token || typeof token !== "string") return false;
-  const parts = token.split(".");
+  const parts = token.trim().split(".");
   return parts.length === 3 && parts.every((part) => part.length > 5);
+};
+
+export const syncAuthFromTabs = async (): Promise<string | null> => {
+  try {
+    const tabs = await chrome.tabs.query({
+      url: [
+        "http://localhost:3000/*",
+        "http://127.0.0.1:3000/*",
+        "https://focus-tube-frontend.vercel.app/*",
+        "https://*.vercel.app/*",
+      ],
+    });
+
+    for (const tab of tabs) {
+      if (tab && tab.id) {
+        try {
+          const results = await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            func: () => {
+              const t1 =
+                localStorage.getItem("focustube_token") ||
+                localStorage.getItem("focustube-auth-token") ||
+                localStorage.getItem("token");
+              if (t1) return t1;
+              const authState = localStorage.getItem("focustube-auth");
+              if (authState) {
+                try {
+                  const parsed = JSON.parse(authState);
+                  return parsed?.state?.token || null;
+                } catch {
+                  return null;
+                }
+              }
+              return null;
+            },
+          });
+
+          const rawToken = results && results[0] && results[0].result;
+          if (rawToken && isLikelyJwt(rawToken)) {
+            const token = rawToken.trim();
+            await chrome.storage.local.set({ focustube_token: token });
+            return token;
+          }
+        } catch {
+          // Scripting might fail on restricted tab, continue
+        }
+      }
+    }
+  } catch {
+    // Ignore tab query errors
+  }
+  return null;
 };
 
 export const getAuthToken = async (): Promise<{
   token: string | null;
-  source: "cookie" | "storage" | "none";
+  source: "cookie" | "storage" | "tab" | "none";
   activeOrigin?: string;
 }> => {
   const originsToCheck = [
     await getWebOrigin(),
     DEFAULT_WEB_ORIGIN,
-    PRODUCTION_WEB_ORIGIN,
     "http://127.0.0.1:3000",
+    PRODUCTION_WEB_ORIGIN,
   ];
 
-  // 1. Try checking cookies across potential origins and cookie names
+  // 1. Try checking cookies by exact URLs
   for (const origin of originsToCheck) {
-    for (const cookieName of COOKIE_NAMES) {
-      try {
-        const cookie = await chrome.cookies.get({
-          url: origin,
-          name: cookieName,
-        });
-
-        if (cookie && cookie.value && isLikelyJwt(cookie.value)) {
-          return { token: cookie.value, source: "cookie", activeOrigin: origin };
+    try {
+      const urlCookies = await chrome.cookies.getAll({ url: origin });
+      for (const c of urlCookies) {
+        if (isLikelyJwt(c.value) || COOKIE_NAMES.includes(c.name)) {
+          if (isLikelyJwt(c.value)) {
+            const token = c.value.trim();
+            await chrome.storage.local.set({ focustube_token: token });
+            return { token, source: "cookie", activeOrigin: origin };
+          }
         }
-      } catch {
-        // Skip inaccessible origins
       }
-    }
+    } catch {}
   }
 
-  // 2. Try checking extension local storage
+  // 2. Try checking cookies by domain
+  const domainsToCheck = ["localhost", "127.0.0.1", "vercel.app"];
+  for (const domain of domainsToCheck) {
+    try {
+      const domainCookies = await chrome.cookies.getAll({ domain });
+      for (const c of domainCookies) {
+        if (isLikelyJwt(c.value) || COOKIE_NAMES.includes(c.name)) {
+          if (isLikelyJwt(c.value)) {
+            const token = c.value.trim();
+            const activeOrigin = domain.includes("vercel")
+              ? PRODUCTION_WEB_ORIGIN
+              : DEFAULT_WEB_ORIGIN;
+            await chrome.storage.local.set({ focustube_token: token });
+            return { token, source: "cookie", activeOrigin };
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // 3. Try reading directly from any open FocusTube browser tab
+  const tabToken = await syncAuthFromTabs();
+  if (tabToken) {
+    return { token: tabToken, source: "tab" };
+  }
+
+  // 4. Try checking extension local storage
   const stored = await storageGet<Record<string, string>>("local", STORAGE_TOKEN_KEYS);
   for (const key of STORAGE_TOKEN_KEYS) {
     const token = stored[key];
     if (token && isLikelyJwt(token)) {
-      return { token, source: "storage" };
+      return { token: token.trim(), source: "storage" };
     }
   }
 

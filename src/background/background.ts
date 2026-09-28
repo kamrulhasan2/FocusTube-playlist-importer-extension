@@ -26,6 +26,39 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.action.setBadgeBackgroundColor({ color: "#6366f1" });
 });
 
+// Watch for cookie changes on FocusTube domains
+chrome.cookies.onChanged.addListener((changeInfo) => {
+  const { cookie, removed } = changeInfo;
+  if (removed) {
+    if (cookie.name === "focustube_token" || cookie.name === "focustube-auth-token") {
+      chrome.storage.local.remove(["focustube_token"]);
+    }
+    return;
+  }
+  if (
+    cookie.domain.includes("localhost") ||
+    cookie.domain.includes("127.0.0.1") ||
+    cookie.domain.includes("vercel.app")
+  ) {
+    if (cookie.name === "focustube_token" || cookie.name === "focustube-auth-token") {
+      chrome.storage.local.set({ focustube_token: cookie.value });
+    }
+  }
+});
+
+// Watch for tab updates on FocusTube
+chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+  if (changeInfo.status === "complete" && tab.url) {
+    if (
+      tab.url.includes("localhost:3000") ||
+      tab.url.includes("127.0.0.1:3000") ||
+      tab.url.includes("vercel.app")
+    ) {
+      getAuthToken();
+    }
+  }
+});
+
 const normalizePlaylist = (playlist: {
   playlistId?: string;
   title?: string;

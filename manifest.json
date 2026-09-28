@@ -11,15 +11,19 @@
     "service_worker": "dist/background/background.js",
     "type": "module"
   },
-  "permissions": ["activeTab", "storage", "cookies", "scripting"],
+  "permissions": ["activeTab", "storage", "cookies", "scripting", "tabs"],
   "host_permissions": [
     "https://www.youtube.com/*",
     "https://youtube.com/*",
     "https://m.youtube.com/*",
+    "http://localhost:3000/*",
+    "http://127.0.0.1:3000/*",
     "http://localhost:4000/*",
+    "http://localhost:5000/*",
     "https://localhost:4002/*",
-    "https://focustube-backend-lq4t.onrender.com/api/v1/*",
-    "https://focus-tube-frontend.vercel.app/*"
+    "https://focustube-backend-lq4t.onrender.com/*",
+    "https://focus-tube-frontend.vercel.app/*",
+    "https://*.vercel.app/*"
   ],
   "content_scripts": [
     {
