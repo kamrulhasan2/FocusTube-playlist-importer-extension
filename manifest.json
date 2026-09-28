@@ -24,9 +24,9 @@
   "content_scripts": [
     {
       "matches": [
-        "https://www.youtube.com/playlist*",
-        "https://youtube.com/playlist*",
-        "https://m.youtube.com/playlist*"
+        "https://www.youtube.com/*",
+        "https://youtube.com/*",
+        "https://m.youtube.com/*"
       ],
       "js": ["dist/content/content.js"],
       "run_at": "document_idle"

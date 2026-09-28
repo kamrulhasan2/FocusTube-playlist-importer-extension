@@ -96,8 +96,8 @@ const updatePlaylistCard = () => {
     return;
   }
 
-  ui.playlistTitle.textContent = playlist.title || "Untitled playlist";
-  ui.playlistChannel.textContent = playlist.channelTitle || "";
+  ui.playlistTitle.textContent = playlist.title || "YouTube Playlist";
+  ui.playlistChannel.textContent = playlist.channelTitle || "Ready to import";
   if (playlist.thumbnail) {
     ui.playlistThumb.src = playlist.thumbnail;
     ui.playlistThumb.classList.add("is-visible");
@@ -123,14 +123,37 @@ const getActivePlaylist = async (): Promise<PlaylistPayload | null> => {
   const tab = tabs[0];
   if (!tab || !tab.id) return null;
 
-  const response = await sendToTab<{ ok: boolean; playlist: PlaylistPayload | null }>(
-    tab.id,
-    { type: "FOCUSTUBE_GET_PLAYLIST" }
-  );
-  if (response && response.playlist) {
-    return response.playlist;
+  // 1. Try communicating with content script
+  try {
+    const response = await sendToTab<{ ok: boolean; playlist: PlaylistPayload | null }>(
+      tab.id,
+      { type: "FOCUSTUBE_GET_PLAYLIST" }
+    );
+    if (response && response.playlist && response.playlist.playlistId) {
+      return response.playlist;
+    }
+  } catch {}
+
+  // 2. Direct fallback: parse active tab URL if it is a YouTube URL with a list parameter
+  if (tab.url) {
+    try {
+      const parsedUrl = new URL(tab.url);
+      const listId = parsedUrl.searchParams.get("list");
+      if (listId && listId !== "WL" && listId !== "HL" && /^[a-zA-Z0-9_-]{2,}$/.test(listId)) {
+        const videoId = parsedUrl.searchParams.get("v");
+        const cleanTitle = tab.title ? tab.title.replace("- YouTube", "").trim() : "YouTube Playlist";
+        return {
+          playlistId: listId,
+          title: cleanTitle || "YouTube Playlist",
+          channelTitle: "",
+          thumbnail: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "",
+          url: `https://www.youtube.com/playlist?list=${listId}`,
+        };
+      }
+    } catch {}
   }
 
+  // 3. Fallback to cached playlist in session storage
   const cached = await runtimeMessage<{ ok: boolean; playlist: PlaylistPayload | null }>({
     type: "FOCUSTUBE_GET_LAST_PLAYLIST",
   });
@@ -162,6 +185,7 @@ const handleImport = async () => {
     } else {
       setSuccess("Added to your library.");
     }
+    ui.importButton.disabled = false;
     return;
   }
 
@@ -175,16 +199,19 @@ const handleImport = async () => {
   const status = response && response.status;
   if (status === 409) {
     setSuccess("Already in your library.");
+    ui.importButton.disabled = false;
     return;
   }
 
   if (status === 429) {
     setError("YouTube rate limit reached. Try later.");
+    ui.importButton.disabled = false;
     return;
   }
 
   if (status === 404) {
     setError("Playlist not found or is private.");
+    ui.importButton.disabled = false;
     return;
   }
 
@@ -193,13 +220,13 @@ const handleImport = async () => {
 };
 
 const handleOpen = () => {
-  if (!state.webOrigin) return;
-  chrome.tabs.create({ url: `${state.webOrigin}/library` });
+  const origin = state.webOrigin || "http://localhost:3000";
+  chrome.tabs.create({ url: `${origin}/library` });
 };
 
 const handleLogin = () => {
-  if (!state.webOrigin) return;
-  chrome.tabs.create({ url: `${state.webOrigin}/login` });
+  const origin = state.webOrigin || "http://localhost:3000";
+  chrome.tabs.create({ url: `${origin}/login` });
 };
 
 const init = async () => {

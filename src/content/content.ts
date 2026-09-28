@@ -1,7 +1,5 @@
 console.log("FOCUSTUBE: Content script loaded and executing.");
 
-const PLAYLIST_ID_PATTERN = /(?:PL|LL)[a-zA-Z0-9_-]{32}/;
-
 const sanitizeText = (value: unknown) => {
   if (!value) return "";
   return String(value).replace(/\s+/g, " ").trim();
@@ -11,7 +9,11 @@ const getPlaylistId = () => {
   try {
     const url = new URL(window.location.href);
     const listId = url.searchParams.get("list");
-    if (!listId || !PLAYLIST_ID_PATTERN.test(listId)) return null;
+    if (!listId) return null;
+    // Disallow Watch Later ("WL") or History pseudo playlists
+    if (listId === "WL" || listId === "HL") return null;
+    // Standard playlist IDs are alphanumeric with _ and -, at least 2 chars
+    if (!/^[a-zA-Z0-9_-]{2,}$/.test(listId)) return null;
     return listId;
   } catch {
     return null;
@@ -20,10 +22,20 @@ const getPlaylistId = () => {
 
 const getPlaylistTitle = () => {
   const selectors = [
+    // Standard playlist page selectors
     "ytd-playlist-sidebar-primary-info-renderer h1#title",
     "ytd-playlist-sidebar-primary-info-renderer #title",
     "ytd-playlist-header-renderer h1",
-    "#container h1",
+    "ytd-playlist-header-renderer .title",
+    // Watch page with playlist panel selectors:
+    "ytd-playlist-panel-renderer #header-description h3 a",
+    "ytd-playlist-panel-renderer #header-description h3",
+    "ytd-playlist-panel-renderer #header-description .title",
+    "ytd-playlist-panel-renderer yt-formatted-string.title",
+    "ytd-playlist-panel-renderer #title",
+    "ytd-watch-flexy ytd-playlist-panel-renderer #header-description h3",
+    "#playlist #header-description h3",
+    "#playlist .header h3",
   ];
 
   for (const selector of selectors) {
@@ -31,11 +43,25 @@ const getPlaylistTitle = () => {
     if (el && el.textContent) {
       const text = sanitizeText(el.textContent);
       if (text) {
-        console.log("Found playlist title with selector:", selector, "Text:", text);
         return text;
       }
     }
-    console.log("No playlist title found with selector:", selector);
+  }
+
+  // If on watch page and playlist panel exists, try finding header
+  const panel = document.querySelector("ytd-playlist-panel-renderer");
+  if (panel) {
+    const headerTitle = panel.querySelector("h3, .title, a[href*='list=']");
+    if (headerTitle && headerTitle.textContent) {
+      const text = sanitizeText(headerTitle.textContent);
+      if (text) return text;
+    }
+  }
+
+  // Fallback: If document title contains something meaningful
+  if (document.title && document.title.includes("- YouTube")) {
+    const cleanTitle = document.title.replace("- YouTube", "").trim();
+    if (cleanTitle) return cleanTitle;
   }
 
   return "YouTube Playlist";
@@ -44,15 +70,18 @@ const getPlaylistTitle = () => {
 const getChannelTitle = () => {
   const selectors = [
     // Primary selectors for playlist sidebar/header
-    "ytd-playlist-sidebar-primary-info-renderer #channel-name a", // Current playlist view
-    "ytd-playlist-header-renderer #channel-name a", // Older/different playlist view
-    "ytd-playlist-sidebar-primary-info-renderer #owner-text a", // Alternative for channel name in sidebar
-
-    // More generic selectors that might capture the channel link
-    "#byline-container a", // Common selector for channel link
-    "ytd-video-owner-renderer #channel-name a", // In case it's on a video page within a playlist
-    "yt-formatted-string.ytd-channel-name a", // Another common format for channel names
-    "yt-formatted-string.ytd-badge-supported-renderer a", // Sometimes channel name is inside a badge
+    "ytd-playlist-sidebar-primary-info-renderer #channel-name a",
+    "ytd-playlist-header-renderer #channel-name a",
+    "ytd-playlist-sidebar-primary-info-renderer #owner-text a",
+    // Watch page playlist panel publisher/channel
+    "ytd-playlist-panel-renderer #publisher-container #channel-name",
+    "ytd-playlist-panel-renderer #header-description .publisher",
+    "ytd-playlist-panel-renderer #byline-container a",
+    "ytd-playlist-panel-renderer #byline",
+    // Video page channel link
+    "ytd-video-owner-renderer #channel-name a",
+    "#byline-container a",
+    "yt-formatted-string.ytd-channel-name a",
   ];
 
   for (const selector of selectors) {
@@ -60,11 +89,9 @@ const getChannelTitle = () => {
     if (el && el.textContent) {
       const text = sanitizeText(el.textContent);
       if (text) {
-        console.log("Found channel title with selector:", selector, "Text:", text);
         return text;
       }
     }
-    console.log("No channel title found with selector:", selector);
   }
 
   return "";
@@ -75,29 +102,33 @@ const getThumbnail = () => {
     // High-res thumbnail from playlist header
     "ytd-playlist-header-renderer #playlist-thumbnails img",
     "ytd-playlist-header-renderer #thumbnail img",
-
-    // Thumbnails from playlist sidebar (might be smaller)
     "ytd-playlist-sidebar-primary-info-renderer #thumbnail img",
     "ytd-playlist-sidebar-primary-info-renderer #img",
-
-    // Generic image tags within known playlist containers
     "ytd-playlist-thumbnail img",
     "#playlist-thumbnails img",
-    "ytd-thumbnail img", // More general thumbnail selector
+    // Watch page playlist video thumbnails
+    "ytd-playlist-panel-renderer ytd-playlist-panel-video-renderer img",
+    "ytd-thumbnail img",
   ];
 
   for (const selector of selectors) {
     const el = document.querySelector(selector);
-    // Check for src attribute or common data-src/data-thumb for lazy loading
     if (el && el.getAttribute) {
       const src = el.getAttribute("src") || el.getAttribute("data-src") || el.getAttribute("data-thumb");
-      if (src && src.startsWith("http")) { // Ensure it's a valid URL
-        console.log("Found thumbnail with selector:", selector, "Src:", src);
+      if (src && src.startsWith("http")) {
         return src;
       }
     }
-    console.log("No thumbnail found with selector:", selector);
   }
+
+  // Fallback: If on a video page (watch?v=...), use YouTube video thumbnail
+  try {
+    const url = new URL(window.location.href);
+    const videoId = url.searchParams.get("v");
+    if (videoId) {
+      return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+    }
+  } catch {}
 
   return "";
 };
@@ -111,7 +142,7 @@ const buildPlaylistPayload = () => {
     title: getPlaylistTitle(),
     channelTitle: getChannelTitle(),
     thumbnail: getThumbnail(),
-    url: window.location.href,
+    url: `https://www.youtube.com/playlist?list=${playlistId}`,
   };
 };
 
@@ -173,3 +204,5 @@ chrome.runtime.onMessage.addListener(
 detectAndNotify();
 observeUrlChanges();
 window.addEventListener("yt-navigate-finish", scheduleDetect);
+window.addEventListener("spfdone", scheduleDetect);
+window.addEventListener("popstate", scheduleDetect);

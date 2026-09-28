@@ -88,9 +88,12 @@ const handleImport = async (playlistUrl: string | undefined | null) => {
 
   const responseData =
     typeof importResponse.data === "object" && importResponse.data
-      ? importResponse.data
+      ? (importResponse.data as any)
       : null;
-  const playlistId = responseData?.data?.playlist?._id;
+  const playlistId =
+    responseData?.data?.playlist?._id ||
+    responseData?.playlist?._id ||
+    responseData?.data?._id;
 
   if (!playlistId) {
     return { ok: false, errorCode: "MISSING_PLAYLIST_ID" };
@@ -144,7 +147,7 @@ chrome.runtime.onMessage.addListener(
     (async () => {
       const auth = await getAuthToken();
       const apiBaseUrl = await getApiBaseUrl();
-      const webOrigin = await getWebOrigin();
+      const webOrigin = auth.activeOrigin || (await getWebOrigin());
       sendResponseSafe(sendResponse, {
         ok: true,
         loggedIn: Boolean(auth.token),

@@ -1,4 +1,4 @@
-import { getApiBaseUrl } from "./auth";
+import { getApiBaseUrl, DEFAULT_API_BASE_URL, PRODUCTION_API_BASE_URL } from "./auth";
 
 const DEFAULT_TIMEOUT_MS = 15000;
 
@@ -32,22 +32,18 @@ const buildHeaders = (token: string | null | undefined, hasBody: boolean) => {
   return headers;
 };
 
-export const apiRequest = async <T = unknown>({
-  path,
-  method = "GET",
-  body,
-  token,
-}: ApiRequestParams): Promise<ApiResponse<T>> => {
-  const baseUrl = await getApiBaseUrl();
-  const url = `${baseUrl}${path}`;
+const doFetch = async <T = unknown>(
+  url: string,
+  params: ApiRequestParams
+): Promise<ApiResponse<T>> => {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
 
   try {
     const response = await fetch(url, {
-      method,
-      headers: buildHeaders(token, Boolean(body)),
-      body: body ? JSON.stringify(body) : undefined,
+      method: params.method || "GET",
+      headers: buildHeaders(params.token, Boolean(params.body)),
+      body: params.body ? JSON.stringify(params.body) : undefined,
       signal: controller.signal,
     });
 
@@ -73,4 +69,30 @@ export const apiRequest = async <T = unknown>({
   } finally {
     clearTimeout(timeout);
   }
+};
+
+export const apiRequest = async <T = unknown>(
+  params: ApiRequestParams
+): Promise<ApiResponse<T>> => {
+  const primaryBaseUrl = await getApiBaseUrl();
+  const primaryUrl = `${primaryBaseUrl}${params.path}`;
+
+  const res = await doFetch<T>(primaryUrl, params);
+  if (res.ok || (res.status > 0 && res.status !== 502 && res.status !== 503)) {
+    return res;
+  }
+
+  // Fallback if primary fails with network error
+  const fallbackBaseUrl =
+    primaryBaseUrl === DEFAULT_API_BASE_URL
+      ? PRODUCTION_API_BASE_URL
+      : DEFAULT_API_BASE_URL;
+  const fallbackUrl = `${fallbackBaseUrl}${params.path}`;
+
+  const fallbackRes = await doFetch<T>(fallbackUrl, params);
+  if (fallbackRes.ok || fallbackRes.status > 0) {
+    return fallbackRes;
+  }
+
+  return res;
 };

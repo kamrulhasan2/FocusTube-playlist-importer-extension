@@ -1,7 +1,21 @@
-const DEFAULT_API_BASE_URL = "http://localhost:4000/api/v1";
-const DEFAULT_WEB_ORIGIN = "http://localhost:3000";
-const COOKIE_NAME = "focustube_token_cookie_name123";
-const STORAGE_TOKEN_KEY = "focusTubeUser_Storage_Key123";
+export const DEFAULT_API_BASE_URL = "http://localhost:4000/api/v1";
+export const DEFAULT_WEB_ORIGIN = "http://localhost:3000";
+export const PRODUCTION_WEB_ORIGIN = "https://focus-tube-frontend.vercel.app";
+export const PRODUCTION_API_BASE_URL = "https://focustube-backend-lq4t.onrender.com/api/v1";
+
+const COOKIE_NAMES = [
+  "focustube_token",
+  "focustube-auth-token",
+  "focustube_token_cookie_name123",
+  "token",
+];
+
+const STORAGE_TOKEN_KEYS = [
+  "focustube_token",
+  "focusTubeUser_Storage_Key123",
+  "token",
+];
+
 const STORAGE_API_BASE_URL_KEY = "focustube_api_base_url";
 const STORAGE_WEB_ORIGIN_KEY = "focustube_web_origin";
 
@@ -19,14 +33,20 @@ export const getApiBaseUrl = async (): Promise<string> => {
   const result = await storageGet<Record<string, string>>("sync", [
     STORAGE_API_BASE_URL_KEY,
   ]);
-  return result[STORAGE_API_BASE_URL_KEY] || DEFAULT_API_BASE_URL;
+  if (result[STORAGE_API_BASE_URL_KEY]) {
+    return result[STORAGE_API_BASE_URL_KEY];
+  }
+  return DEFAULT_API_BASE_URL;
 };
 
 export const getWebOrigin = async (): Promise<string> => {
   const result = await storageGet<Record<string, string>>("sync", [
     STORAGE_WEB_ORIGIN_KEY,
   ]);
-  return result[STORAGE_WEB_ORIGIN_KEY] || DEFAULT_WEB_ORIGIN;
+  if (result[STORAGE_WEB_ORIGIN_KEY]) {
+    return result[STORAGE_WEB_ORIGIN_KEY];
+  }
+  return DEFAULT_WEB_ORIGIN;
 };
 
 const isLikelyJwt = (token: unknown): token is string => {
@@ -38,38 +58,51 @@ const isLikelyJwt = (token: unknown): token is string => {
 export const getAuthToken = async (): Promise<{
   token: string | null;
   source: "cookie" | "storage" | "none";
+  activeOrigin?: string;
 }> => {
-  const webOrigin = await getWebOrigin();
+  const originsToCheck = [
+    await getWebOrigin(),
+    DEFAULT_WEB_ORIGIN,
+    PRODUCTION_WEB_ORIGIN,
+    "http://127.0.0.1:3000",
+  ];
 
-  const cookie = await chrome.cookies.get({
-    url: webOrigin,
-    name: COOKIE_NAME,
-  });
+  // 1. Try checking cookies across potential origins and cookie names
+  for (const origin of originsToCheck) {
+    for (const cookieName of COOKIE_NAMES) {
+      try {
+        const cookie = await chrome.cookies.get({
+          url: origin,
+          name: cookieName,
+        });
 
-  if (cookie && cookie.value && isLikelyJwt(cookie.value)) {
-    return { token: cookie.value, source: "cookie" };
+        if (cookie && cookie.value && isLikelyJwt(cookie.value)) {
+          return { token: cookie.value, source: "cookie", activeOrigin: origin };
+        }
+      } catch {
+        // Skip inaccessible origins
+      }
+    }
   }
 
-  const stored = await storageGet<Record<string, string>>("local", [
-    STORAGE_TOKEN_KEY,
-  ]);
-  const token = stored[STORAGE_TOKEN_KEY];
-
-  if (token && isLikelyJwt(token)) {
-    return { token, source: "storage" };
+  // 2. Try checking extension local storage
+  const stored = await storageGet<Record<string, string>>("local", STORAGE_TOKEN_KEYS);
+  for (const key of STORAGE_TOKEN_KEYS) {
+    const token = stored[key];
+    if (token && isLikelyJwt(token)) {
+      return { token, source: "storage" };
+    }
   }
 
   return { token: null, source: "none" };
 };
 
 export const getAuthStatus = async () => {
-  const { token } = await getAuthToken();
-  return { loggedIn: Boolean(token) };
+  const { token, activeOrigin } = await getAuthToken();
+  return { loggedIn: Boolean(token), activeOrigin };
 };
 
 export const CONFIG_KEYS = {
   STORAGE_API_BASE_URL_KEY,
   STORAGE_WEB_ORIGIN_KEY,
-  STORAGE_TOKEN_KEY,
-  COOKIE_NAME,
 };
